@@ -321,18 +321,26 @@
     </div>
 
     <div class="h2-panel" id="h2Scan" role="tabpanel" aria-labelledby="h2TabScan">
-      <form class="h2-card" id="h2ScanForm" action="/enroll" method="get">
-        <div class="h2-receipt">
+      <div class="h2-card" id="h2ScanCard">
+        <label class="h2-receipt" for="h2File" style="cursor:pointer;">
           <span class="h2-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h3l2-3h8l2 3h3v13H3z"></path><circle cx="12" cy="13" r="4"></circle></svg></span>
-          <span><b>Snap a grocery receipt and we watch every item</b><small>Any store, paper or screenshot. You'll add the photo on the next step.</small></span>
+          <span><b>Snap or upload a grocery receipt</b><small>Any store, paper or screenshot. We check every item against today's recalls, right now.</small></span>
+        </label>
+        <input type="file" id="h2File" accept="image/*" capture="environment" class="h2-sr">
+        <label for="h2File" class="h2-btn" id="h2ScanBtn" style="cursor:pointer;">Scan my receipt</label>
+        <p class="h2-fine">Free. No sign-up needed to check. We never sell your info, and we never spam.</p>
+        <div class="h2-log" id="h2ScanLog" aria-live="polite"></div>
+        <div id="h2Keep" hidden style="margin-top:1rem;border-top:1px solid #E7ECEB;padding-top:1rem;">
+          <b style="display:block;font-size:1.05rem;margin-bottom:0.25rem;">Want us to keep watching these?</b>
+          <p class="h2-small" style="margin:0 0 0.75rem;">New recalls come out every week. Add your email and we'll tell you if anything on this receipt gets recalled later. Add your phone if you'd like a text too.</p>
+          <form id="h2KeepForm" class="h2-row">
+            <label class="h2-field">Email for alerts<input type="email" id="h2KeepEmail" placeholder="you@email.com" autocomplete="email" required></label>
+            <label class="h2-field">Mobile for text alerts (optional)<input type="tel" id="h2KeepPhone" placeholder="(847) 555-0100" autocomplete="tel"></label>
+            <button type="submit" class="h2-btn">Keep watching my groceries &rarr;</button>
+          </form>
+          <p class="h2-fine">Free for shoppers. No spam, and we never sell or share your info. Unsubscribe anytime.</p>
         </div>
-        <div class="h2-row">
-          <label class="h2-field">Email for alerts<input type="email" name="email" placeholder="you@email.com" autocomplete="email" required></label>
-          <label class="h2-field">Mobile for text alerts (optional)<input type="tel" name="phone" placeholder="(847) 555-0100" autocomplete="tel"></label>
-        </div>
-        <button type="submit" class="h2-btn">Next: add your receipt &rarr;</button>
-        <p class="h2-fine">Free for shoppers. You'll confirm text alerts on the next step. Reply STOP anytime.</p>
-      </form>
+      </div>
     </div>
 
     <div class="h2-panel" id="h2Check" role="tabpanel" aria-labelledby="h2TabCheck" hidden>
@@ -349,7 +357,7 @@
         <button type="button" class="h2-chip">Ground turkey</button>
       </div>
       <div class="h2-log" id="h2Log" aria-live="polite"></div>
-      <p class="h2-fine">Checks the recalls NoshGuard is tracking right now. A &ldquo;no match&rdquo; isn't a safety guarantee. Always compare the lot code and dates on your package with the official notice.</p>
+      <p class="h2-fine">Answers come from automated software, including AI, and can be wrong. This checks the recalls NoshGuard is tracking right now, so a &ldquo;no match&rdquo; isn't a safety guarantee. Always compare the lot code and dates on your package with the official notice.</p>
     </div>
   </section>
 
@@ -440,10 +448,7 @@
   form.addEventListener('submit', function(e){ e.preventDefault(); var v = input.value; input.value = ''; ask(v); });
   chips.addEventListener('click', function(e){ if (e.target.classList.contains('h2-chip')) ask(e.target.textContent); });
 
-  // ---- Scan form: count the start, then go to /enroll with email/phone filled in
-  document.getElementById('h2ScanForm').addEventListener('submit', function(){
-    try { if (window.gtag) gtag('event', 'scan_start', { from: 'homepage_hero' }); } catch (e) {}
-  });
+  // ---- Scan start is counted in the receipt-first script below (receipt_scan event)
 
   // ---- Industry button opens the existing contact form
   document.getElementById('h2Industry').addEventListener('click', function(){
@@ -540,5 +545,77 @@ async function cmSubmit(e){
 })();
 </script>
 <script>(function(){function o(){if(location.hash==='#contact'&&window.cmOpen)cmOpen();}window.addEventListener('hashchange',o);window.addEventListener('load',o);})();</script>
+
+<script>/* RECEIPT FIRST (2026-12-03): scan -> instant check -> optional "keep watching" signup. */
+(function(){
+  var API = 'https://noshguard-api.onrender.com';
+  var file = document.getElementById('h2File'); if (!file) return;
+  var log = document.getElementById('h2ScanLog'), keep = document.getElementById('h2Keep');
+  var btn = document.getElementById('h2ScanBtn');
+  var items = [];
+  function line(cls, text){ var d=document.createElement('div'); d.className=cls; d.textContent=text; log.appendChild(d); return d; }
+  function toB64(f){ return new Promise(function(res,rej){ var r=new FileReader(); r.onload=function(){ res(String(r.result).split(',')[1]); }; r.onerror=rej; r.readAsDataURL(f); }); }
+  function shrink(f){
+    // Phone photos can be large; scale to <=1600px JPEG before sending.
+    return new Promise(function(res){
+      if (!/^image\//.test(f.type) || f.size < 1500000) return res(f);
+      var img=new Image(), url=URL.createObjectURL(f);
+      img.onload=function(){ var k=Math.min(1,1600/Math.max(img.width,img.height)); var c=document.createElement('canvas'); c.width=Math.round(img.width*k); c.height=Math.round(img.height*k); c.getContext('2d').drawImage(img,0,0,c.width,c.height); c.toBlob(function(b){ URL.revokeObjectURL(url); res(b||f); },'image/jpeg',0.85); };
+      img.onerror=function(){ res(f); }; img.src=url;
+    });
+  }
+  function checkOne(name){
+    return fetch(API+'/check-product',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({product_name:name})})
+      .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); });
+  }
+  async function run(f){
+    log.innerHTML=''; keep.hidden=true; items=[]; btn.textContent='Scan another receipt';
+    var wait=line('h2-msg wait','Reading your receipt…');
+    var data;
+    try {
+      var small=await shrink(f);
+      var b64=await toB64(small);
+      var r=await fetch(API+'/enroll/receipt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({image_base64:b64, media_type:(small.type||'image/jpeg')})});
+      data=await r.json().catch(function(){return {};});
+      if(!r.ok) throw new Error((data && data.detail) || 'read failed');
+    } catch(e){ wait.remove(); line('h2-msg',"We couldn't read that receipt. Try a clearer, flatter photo, or type a product into the Check a product tab."); return; }
+    items=(data.items||[]).map(function(i){return i.product_name;}).filter(Boolean);
+    if(!items.length){ wait.remove(); line('h2-msg',"We couldn't find any grocery items on that photo. Try a clearer photo of the whole receipt."); return; }
+    wait.textContent='Found '+items.length+' item'+(items.length===1?'':'s')+'. Checking each one against today\'s FDA and USDA recalls…';
+    var results=new Array(items.length), failed=0, compared=0, idx=0;
+    async function worker(){ while(idx<items.length){ var i=idx++; try{ var j=await checkOne(items[i]); results[i]=j; if(j.checked_against) compared=j.checked_against.recalls_compared||compared; }catch(e){ results[i]=null; failed++; } } }
+    await Promise.all([worker(),worker(),worker(),worker()]);
+    wait.remove();
+    var hits=[]; results.forEach(function(j,i){ if(j && j.recalled && j.matches && j.matches.length) hits.push({item:items[i], m:j.matches[0], n:j.matches.length}); });
+    if(hits.length){
+      line('h2-msg', hits.length+' item'+(hits.length===1?' looks':'s look')+' like a possible match to an active recall. Compare the brand, lot code and dates on your package with the details below. If they match, don\'t eat it. Return it or throw it away.');
+      hits.forEach(function(h){
+        var d=document.createElement('div'); d.className='h2-match';
+        var b=document.createElement('b'); b.textContent='Your item: '+h.item; d.appendChild(b);
+        if(h.m.cls){ var t=document.createElement('span'); t.className='h2-tag'; t.textContent=h.m.cls; d.appendChild(t); }
+        var p=document.createElement('span'); p.textContent='Possible recall: '+String(h.m.product||'').replace(/\s+/g,' ').slice(0,180)+(h.m.reason?'  ·  Reason: '+h.m.reason:'')+(h.n>1?'  ·  '+(h.n-1)+' other possible match'+(h.n>2?'es':''):''); d.appendChild(p);
+        log.appendChild(d);
+      });
+    } else if(!failed) {
+      line('h2-msg','No matches. None of your '+items.length+' items match the '+(compared||'')+' FDA and USDA recalls we\'re tracking right now. That\'s not a guarantee, just what today\'s recall list shows.');
+    }
+    if(failed){ line('h2-small', failed+' item'+(failed===1?'':'s')+' couldn\'t be checked just now, so we can\'t say anything about '+(failed===1?'it':'them')+'. Try again in a minute.'); }
+    var det=document.createElement('details'); det.className='h2-small'; var sm=document.createElement('summary'); sm.textContent='See the '+items.length+' items we read'; det.appendChild(sm);
+    var ul=document.createElement('ul'); items.forEach(function(n){ var li=document.createElement('li'); li.textContent=n; ul.appendChild(li); }); det.appendChild(ul); log.appendChild(det);
+    keep.hidden=false;
+    try { if (window.gtag) gtag('event','receipt_scan',{items:items.length, possible_matches:hits.length}); } catch(e){}
+  }
+  file.addEventListener('change', function(){ if(this.files && this.files[0]) run(this.files[0]); this.value=''; });
+  document.getElementById('h2KeepForm').addEventListener('submit', function(e){
+    e.preventDefault();
+    try {
+      sessionStorage.setItem('ng_scan_items', JSON.stringify(items.slice(0,60)));
+      sessionStorage.setItem('ng_prefill', JSON.stringify({email:document.getElementById('h2KeepEmail').value.trim(), phone:document.getElementById('h2KeepPhone').value.trim()}));
+    } catch(err){}
+    try { if (window.gtag) gtag('event','keep_watching_click',{items:items.length}); } catch(e2){}
+    location.href='/enroll#ready';
+  });
+})();
+</script>
 </body>
 </html>

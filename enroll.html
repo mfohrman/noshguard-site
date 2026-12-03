@@ -1179,6 +1179,18 @@ form.addEventListener('submit', async function(e) {
     referrer:     _utmData.referrer     || document.referrer || '',
   };
 
+  // Items already read on the homepage (receipt-first flow) come over in
+  // sessionStorage, so the shopper doesn't upload the same receipt twice.
+  let scannedItems = [];
+  try { scannedItems = JSON.parse(sessionStorage.getItem('ng_scan_items') || '[]'); } catch (e) {}
+  if (Array.isArray(scannedItems) && scannedItems.length) {
+    payload.purchases = scannedItems.slice(0, 60).map(n => ({
+      product_name:  String(n).slice(0, 200),
+      category:      'general',
+      purchase_date: new Date().toISOString().split('T')[0],
+    }));
+  }
+
   // Read the receipt, if one was attached.
   //
   // A failure here is reported, not hidden. An enrolment with no purchases
@@ -1192,11 +1204,11 @@ form.addEventListener('submit', async function(e) {
       const mediaType = file.type || 'image/jpeg';
       const extracted = await extractFromReceipt(base64, mediaType);
       if (extracted && extracted.length > 0) {
-        payload.purchases = extracted.map(item => ({
+        payload.purchases = payload.purchases.concat(extracted.map(item => ({
           product_name:  item.product_name,
           category:      item.category || 'general',
           purchase_date: new Date().toISOString().split('T')[0],
-        }));
+        })));
       } else {
         receiptWarning = 'We couldn’t find any grocery items on that photo. ' +
                          'Reply to your welcome email with what you bought and ' +
@@ -1225,6 +1237,7 @@ form.addEventListener('submit', async function(e) {
 
     formState.style.display = 'none';
     successState.style.display = 'block';
+    try { sessionStorage.removeItem('ng_scan_items'); sessionStorage.removeItem('ng_prefill'); } catch (e) {}
 
     if (data.immediate_matches && data.immediate_matches > 0) {
       document.getElementById('match-count').textContent = data.immediate_matches;
@@ -1416,6 +1429,13 @@ async function cmSubmit(e){
 })();
 </script>
 <script>/* Prefill from homepage receipt form: /enroll?email=...&phone=... */
+(function(){try{
+var pf={};try{pf=JSON.parse(sessionStorage.getItem('ng_prefill')||'{}');}catch(e){}
+['email','phone'].forEach(function(k){var el=document.getElementById(k);if(pf[k]&&el&&!el.value)el.value=String(pf[k]).slice(0,120);});
+var si=[];try{si=JSON.parse(sessionStorage.getItem('ng_scan_items')||'[]');}catch(e){}
+if(si.length){var z=document.querySelector('.upload-text');if(z)z.innerHTML='<strong>\u2705 '+si.length+' item'+(si.length===1?'':'s')+' from your receipt are ready</strong><br><span style="font-size:0.78rem">No need to upload it again. Add another receipt here if you like.</span>';
+var nm=document.getElementById('name');if(nm&&nm.scrollIntoView)setTimeout(function(){nm.scrollIntoView({block:'center'});nm.focus();},300);}
+}catch(e){}})();
 (function(){try{var q=new URLSearchParams(location.search);
 ['email','phone'].forEach(function(k){var v=q.get(k),el=document.getElementById(k);if(v&&el&&!el.value)el.value=v.slice(0,120);});
 if(q.get('email')){var f=document.getElementById('receipt-file');if(f&&f.scrollIntoView)setTimeout(function(){f.closest('form,div').scrollIntoView({block:'center'});},300);}
