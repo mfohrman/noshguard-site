@@ -406,7 +406,36 @@
   // ---- Product check (same backend as before: /chat/product-check)
   var log = document.getElementById('h2Log'), form = document.getElementById('h2CheckForm');
   var input = document.getElementById('h2Input'), send = document.getElementById('h2Send'), chips = document.getElementById('h2Chips');
-  var history = [], busy = false;
+  var history = [], busy = false, lastAsked = '', checkedItems = [];
+  // Daily-limit unlock: email -> /enroll (the products they checked become their watch list),
+  // remembered on this device so later checks carry it. The server verifies the email
+  // is really enrolled before lifting the limit.
+  function showUnlock(){
+    if (document.getElementById('h2Unlock')) return;
+    var f = document.createElement('form'); f.id = 'h2Unlock'; f.className = 'h2-match weak';
+    f.innerHTML = '<label style="display:block;font-weight:600;margin-bottom:0.4rem;" for="h2UnlockEmail">Your email</label>'
+      + '<div style="display:flex;gap:0.5rem;flex-wrap:wrap;"><input id="h2UnlockEmail" type="email" required autocomplete="email" placeholder="you@email.com" style="flex:1 1 200px;font:inherit;padding:0.7rem 0.8rem;border:1px solid #D3DEDC;border-radius:10px;">'
+      + '<button type="submit" style="font:inherit;font-weight:700;padding:0.7rem 1.1rem;border:none;border-radius:10px;background:#0E7C7B;color:#fff;cursor:pointer;">Unlock checks</button></div>'
+      + '<div class="h2-small" style="margin-top:0.4rem;">Free. No spam, and we never sell or share your info. Unsubscribe anytime.</div>';
+    log.appendChild(f);
+    f.addEventListener('submit', function(e){
+      e.preventDefault();
+      var em = document.getElementById('h2UnlockEmail').value.trim(); if (!em) return;
+      var btn = f.querySelector('button'); btn.disabled = true; btn.textContent = 'Saving…';
+      fetch(API + '/enroll', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
+        email: em, purchases: checkedItems.slice(-20).map(function(n){ return { product_name: n }; }),
+        notification_channels: ['email'], sms_consent: false, language: (navigator.language || 'en') }) })
+        .then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(function(){
+          try { localStorage.setItem('ng_chat_email', em); } catch (e2) {}
+          f.remove();
+          el('h2-msg', "You're in. Unlimited checks are unlocked on this device, and we'll email you if anything you checked gets recalled.");
+          try { if (window.gtag) gtag('event', 'chat_unlock_signup', { items: checkedItems.length }); } catch (e3) {}
+          if (lastAsked) { var q = lastAsked; setTimeout(function(){ ask(q); }, 300); }
+        })
+        .catch(function(){ btn.disabled = false; btn.textContent = 'Unlock checks'; el('h2-small', "Sorry, that didn't save. Please try again in a minute."); });
+    });
+  }
   function el(cls, text){ var d = document.createElement('div'); d.className = cls; d.textContent = text; log.appendChild(d); return d; }
   function addMatch(m, weak){
     var d = document.createElement('div'); d.className = weak ? 'h2-match weak' : 'h2-match';
@@ -420,7 +449,9 @@
     busy = true; send.disabled = true; if (chips) chips.style.display = 'none';
     el('h2-msg me', text);
     var wait = el('h2-msg wait', 'Checking the recall feeds…');
-    fetch(API + '/chat/product-check', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ message: text.slice(0,500), history: history.slice(-6) }) })
+    var unlockEmail = null; try { unlockEmail = localStorage.getItem('ng_chat_email'); } catch (e) {}
+    lastAsked = text;
+    fetch(API + '/chat/product-check', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ message: text.slice(0,500), history: history.slice(-6), unlock_email: unlockEmail }) })
       .then(function(r){ return r.json(); })
       .then(function(j){
         wait.remove();
@@ -432,6 +463,8 @@
           var weak = ms.filter(function(m){ return m.strength === 'weaker'; });
           if (weak.length) { el('h2-small', 'Weaker matches, less likely to be what you bought:'); weak.forEach(function(m){ addMatch(m, true); }); }
         }
+        if (j.kind === 'limit_daily') { showUnlock(); }
+        if (j.kind === 'result') { checkedItems.push(text.slice(0, 200)); }
         if (j.kind === 'result') {
           var c = document.createElement('div'); c.className = 'h2-small';
           var a = document.createElement('a'); a.href = '#'; a.textContent = 'Want this automatic? Scan a receipt and we’ll watch everything you buy →';
