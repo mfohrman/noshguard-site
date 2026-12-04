@@ -832,8 +832,8 @@ nav {
         <form id="enroll-form">
           <div class="field-group">
             <div class="field">
-              <label for="name">Your name</label>
-              <input type="text" id="name" placeholder="Jane Smith" required autocomplete="name">
+              <label for="name">Your name <span style="color:var(--muted);font-weight:300">(optional)</span></label>
+              <input type="text" id="name" placeholder="Jane Smith" autocomplete="name">
             </div>
             <div class="field">
               <label for="email">Email address</label>
@@ -1146,7 +1146,7 @@ form.addEventListener('submit', async function(e) {
   const smsConsent = !!(smsBox && smsBox.checked && phone);
   const zip   = document.getElementById('zip').value.trim();
 
-  if (!name || !email) return;
+  if (!email) return;
 
   submitBtn.classList.add('loading');
   submitBtn.disabled = true;
@@ -1183,11 +1183,17 @@ form.addEventListener('submit', async function(e) {
   let scannedItems = [];
   try { scannedItems = JSON.parse(sessionStorage.getItem('ng_scan_items') || '[]'); } catch (e) {}
   if (Array.isArray(scannedItems) && scannedItems.length) {
-    payload.purchases = scannedItems.slice(0, 60).map(n => ({
-      product_name:  String(n).slice(0, 200),
-      category:      'general',
-      purchase_date: new Date().toISOString().split('T')[0],
-    }));
+    payload.purchases = scannedItems.slice(0, 60).map(n => {
+      // Older scans stored plain names; newer ones keep the brand and printed code.
+      const o = (n && typeof n === 'object') ? n : { product_name: n };
+      return {
+        product_name:  String(o.product_name || '').slice(0, 200),
+        brand:         o.brand ? String(o.brand).slice(0, 80) : '',
+        upc:           o.code ? String(o.code).slice(0, 14) : '',
+        category:      'general',
+        purchase_date: new Date().toISOString().split('T')[0],
+      };
+    }).filter(p => p.product_name);
   }
 
   // Read the receipt, if one was attached.

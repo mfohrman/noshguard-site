@@ -597,8 +597,8 @@ async function cmSubmit(e){
       img.onerror=function(){ res(f); }; img.src=url;
     });
   }
-  function checkOne(name){
-    return fetch(API+'/check-product',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({product_name:name})})
+  function checkOne(it){
+    return fetch(API+'/check-product',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({product_name:it.product_name, brand:it.brand||null, upc:it.code||null})})
       .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); });
   }
   async function run(f){
@@ -613,14 +613,18 @@ async function cmSubmit(e){
       data=await r.json().catch(function(){return {};});
       if(!r.ok) throw new Error((data && data.detail) || 'read failed');
     } catch(e){ wait.remove(); line('h2-msg',"We couldn't read that receipt. Try a clearer, flatter photo, or type a product into the Check a product tab."); return; }
-    items=(data.items||[]).map(function(i){return i.product_name;}).filter(Boolean);
+    // Keep the brand and printed code the reader found; they make matching exact where the store prints a UPC.
+    items=(data.items||[]).filter(function(i){return i && i.product_name;}).map(function(i){return {product_name:i.product_name, brand:i.brand||'', code:i.code||''};});
     if(!items.length){ wait.remove(); line('h2-msg',"We couldn't find any grocery items on that photo. Try a clearer photo of the whole receipt."); return; }
     wait.textContent='Found '+items.length+' item'+(items.length===1?'':'s')+'. Checking each one against today\'s FDA and USDA recalls…';
     var results=new Array(items.length), failed=0, compared=0, idx=0;
     async function worker(){ while(idx<items.length){ var i=idx++; try{ var j=await checkOne(items[i]); results[i]=j; if(j.checked_against) compared=j.checked_against.recalls_compared||compared; }catch(e){ results[i]=null; failed++; } } }
     await Promise.all([worker(),worker(),worker(),worker()]);
     wait.remove();
-    var hits=[]; results.forEach(function(j,i){ if(j && j.recalled && j.matches && j.matches.length) hits.push({item:items[i], m:j.matches[0], n:j.matches.length}); });
+    var hits=[], brandHits=[]; results.forEach(function(j,i){
+      if(j && j.recalled && j.matches && j.matches.length) hits.push({item:items[i].product_name, m:j.matches[0], n:j.matches.length});
+      else if(j && j.brand_matches && j.brand_matches.length) brandHits.push({item:items[i].product_name, m:j.brand_matches[0], n:j.brand_matches.length});
+    });
     if(hits.length){
       line('h2-msg', hits.length+' item'+(hits.length===1?' looks':'s look')+' like a possible match to an active recall. Compare the brand, lot code and dates on your package with the details below. If they match, don\'t eat it. Return it or throw it away.');
       hits.forEach(function(h){
@@ -630,14 +634,25 @@ async function cmSubmit(e){
         var p=document.createElement('span'); p.textContent='Possible recall: '+String(h.m.product||'').replace(/\s+/g,' ').slice(0,180)+(h.m.reason?'  ·  Reason: '+h.m.reason:'')+(h.n>1?'  ·  '+(h.n-1)+' other possible match'+(h.n>2?'es':''):''); d.appendChild(p);
         log.appendChild(d);
       });
-    } else if(!failed) {
+    }
+    if(brandHits.length){
+      // Receipts print short names ("KIND HNY CC"), so the exact product can't always be told apart.
+      line('h2-msg', brandHits.length+' item'+(brandHits.length===1?' is':'s are')+' from a brand with an active recall. It may not be the same product, so check your package against the recall below.');
+      brandHits.forEach(function(h){
+        var d=document.createElement('div'); d.className='h2-match';
+        var b=document.createElement('b'); b.textContent='Your item: '+h.item; d.appendChild(b);
+        var p=document.createElement('span'); p.textContent='Same brand, recalled product: '+String(h.m.product||'').replace(/\s+/g,' ').slice(0,180)+(h.m.reason?'  ·  Reason: '+h.m.reason:'')+(h.n>1?'  ·  '+(h.n-1)+' more from this brand':''); d.appendChild(p);
+        log.appendChild(d);
+      });
+    }
+    if(!hits.length && !brandHits.length && !failed) {
       line('h2-msg','No matches. '+(items.length===1?'Your item doesn\'t':'None of your '+items.length+' items')+' match the '+(compared||'')+' FDA and USDA recalls we\'re tracking right now. Receipts use short names, so this isn\'t a guarantee. If you\'re unsure about an item, type its full name into Check a product.');
     }
     if(failed){ line('h2-small', failed+' item'+(failed===1?'':'s')+' couldn\'t be checked just now, so we can\'t say anything about '+(failed===1?'it':'them')+'. Try again in a minute.'); }
     var det=document.createElement('details'); det.className='h2-small'; var sm=document.createElement('summary'); sm.textContent='See the '+items.length+' items we read'; det.appendChild(sm);
-    var ul=document.createElement('ul'); items.forEach(function(n){ var li=document.createElement('li'); li.textContent=n; ul.appendChild(li); }); det.appendChild(ul); log.appendChild(det);
+    var ul=document.createElement('ul'); items.forEach(function(n){ var li=document.createElement('li'); li.textContent=n.product_name; ul.appendChild(li); }); det.appendChild(ul); log.appendChild(det);
     keep.hidden=false;
-    try { if (window.gtag) gtag('event','receipt_scan',{items:items.length, possible_matches:hits.length}); } catch(e){}
+    try { if (window.gtag) gtag('event','receipt_scan',{items:items.length, possible_matches:hits.length, brand_hints:brandHits.length}); } catch(e){}
   }
   // Phones sometimes reload the page while the camera app is open, losing the photo.
   // Remember that a pick was started so we can explain what happened and how to recover.
