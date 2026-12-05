@@ -279,6 +279,9 @@
   .h2-msg{background:#fff;border-radius:16px;padding:0.9rem 1.1rem;font-size:0.97rem;line-height:1.55;box-shadow:0 8px 24px rgba(15,36,36,0.06);white-space:pre-wrap;}
   .h2-msg.me{align-self:flex-end;background:#0F2424;color:#fff;box-shadow:none;}
   .h2-msg.wait{color:#5E6E6B;font-style:italic;}
+  .h2-msg.wait::before{content:"";display:inline-block;width:0.85em;height:0.85em;margin-right:0.55em;vertical-align:-0.1em;border:2px solid #C9D6D3;border-top-color:#0F7B7B;border-radius:50%;animation:h2spin 0.8s linear infinite;}
+  @keyframes h2spin{to{transform:rotate(360deg)}}
+  .h2-btn.is-busy{opacity:0.55;pointer-events:none;cursor:default !important;}
   .h2-match{background:#FFF7D6;border-radius:14px;padding:0.8rem 1rem;font-size:0.88rem;line-height:1.5;}
   .h2-match b{display:block;font-size:0.95rem;margin-bottom:0.15rem;}
   .h2-match.weak{background:#fff;border:1px solid #E4EAE9;color:#4A5A57;}
@@ -597,30 +600,55 @@ async function cmSubmit(e){
       img.onerror=function(){ res(f); }; img.src=url;
     });
   }
+  // A fetch that gives up instead of hanging forever (the API can be slow right after a restart).
+  function fetchT(url, opts, ms){
+    var c=new AbortController(); var t=setTimeout(function(){ c.abort(); }, ms);
+    opts=opts||{}; opts.signal=c.signal;
+    return fetch(url, opts).finally(function(){ clearTimeout(t); });
+  }
   function checkOne(it){
-    return fetch(API+'/check-product',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({product_name:it.product_name, brand:it.brand||null, upc:it.code||null})})
-      .then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); });
+    return fetchT(API+'/check-product',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({product_name:it.product_name, brand:it.brand||null, upc:it.code||null})}, 30000)
+      .then(function(r){ if(r.status===503){ var e=new Error('warming'); e.warming=true; throw e; } if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); });
+  }
+  // One scan at a time: the button is greyed out until this scan finishes.
+  var scanning=false;
+  function setBusy(on){
+    scanning=on; file.disabled=on;
+    btn.classList.toggle('is-busy', on); btn.setAttribute('aria-disabled', on?'true':'false');
+    btn.textContent = on ? 'Checking your receipt…' : (items.length ? 'Scan another receipt' : 'Scan my receipt');
   }
   async function run(f){
-    log.innerHTML=''; keep.hidden=true; items=[]; btn.textContent='Scan another receipt';
+    if(scanning) return;
+    setBusy(true);
+    try { await runScan(f); } finally { setBusy(false); }
+  }
+  async function runScan(f){
+    log.innerHTML=''; keep.hidden=true; items=[];
     var wait=line('h2-msg wait','Reading your receipt… this can take up to 30 seconds.');
     try { log.scrollIntoView({behavior:'smooth', block:'center'}); } catch(e){}
     var data;
     try {
       var small=await shrink(f);
       var b64=await toB64(small);
-      var r=await fetch(API+'/enroll/receipt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({image_base64:b64, media_type:(small.type||'image/jpeg')})});
+      var r=await fetchT(API+'/enroll/receipt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({image_base64:b64, media_type:(small.type||'image/jpeg')})}, 75000);
       data=await r.json().catch(function(){return {};});
       if(!r.ok) throw new Error((data && data.detail) || 'read failed');
     } catch(e){ wait.remove(); line('h2-msg',"We couldn't read that receipt. Try a clearer, flatter photo, or type a product into the Check a product tab."); return; }
     // Keep the brand and printed code the reader found; they make matching exact where the store prints a UPC.
     items=(data.items||[]).filter(function(i){return i && i.product_name;}).map(function(i){return {product_name:i.product_name, brand:i.brand||'', code:i.code||''};});
     if(!items.length){ wait.remove(); line('h2-msg',"We couldn't find any grocery items on that photo. Try a clearer photo of the whole receipt."); return; }
-    wait.textContent='Found '+items.length+' item'+(items.length===1?'':'s')+'. Checking each one against today\'s FDA and USDA recalls…';
+    // Say "items on your receipt", not just a number: "Found 17" read like 17 recalls.
+    var total=items.length, done=0, warming=0;
+    function progress(){ wait.textContent='Read '+total+' item'+(total===1?'':'s')+' on your receipt. Checking each one against today\'s FDA and USDA recalls… ('+done+' of '+total+' checked)'; }
+    progress();
     var results=new Array(items.length), failed=0, compared=0, idx=0;
-    async function worker(){ while(idx<items.length){ var i=idx++; try{ var j=await checkOne(items[i]); results[i]=j; if(j.checked_against) compared=j.checked_against.recalls_compared||compared; }catch(e){ results[i]=null; failed++; } } }
+    async function worker(){ while(idx<items.length){ var i=idx++; try{ var j=await checkOne(items[i]); results[i]=j; if(j.checked_against) compared=j.checked_against.recalls_compared||compared; }catch(e){ results[i]=null; failed++; if(e && e.warming) warming++; } done++; progress(); } }
     await Promise.all([worker(),worker(),worker(),worker()]);
     wait.remove();
+    if(warming && failed===total){
+      line('h2-msg',"NoshGuard is restarting and couldn't check your items just now. Your receipt was read fine. Please try again in a few minutes.");
+      return;
+    }
     var hits=[], brandHits=[]; results.forEach(function(j,i){
       if(j && j.recalled && j.matches && j.matches.length) hits.push({item:items[i].product_name, m:j.matches[0], n:j.matches.length});
       else if(j && j.brand_matches && j.brand_matches.length) brandHits.push({item:items[i].product_name, m:j.brand_matches[0], n:j.brand_matches.length});
