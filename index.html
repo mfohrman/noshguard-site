@@ -607,7 +607,7 @@ async function cmSubmit(e){
     return fetch(url, opts).finally(function(){ clearTimeout(t); });
   }
   function checkOne(it){
-    return fetchT(API+'/check-product',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({product_name:it.product_name, brand:it.brand||null, upc:it.code||null})}, 30000)
+    return fetchT(API+'/check-product',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({product_name:it.product_name, brand:it.brand||null, upc:it.code||null, source:'receipt'})}, 30000)
       .then(function(r){ if(r.status===503){ var e=new Error('warming'); e.warming=true; throw e; } if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); });
   }
   // One scan at a time: the button is greyed out until this scan finishes.
@@ -649,9 +649,10 @@ async function cmSubmit(e){
       line('h2-msg',"NoshGuard is restarting and couldn't check your items just now. Your receipt was read fine. Please try again in a few minutes.");
       return;
     }
-    var hits=[], brandHits=[]; results.forEach(function(j,i){
+    var hits=[], brandHits=[], typeHits=[]; results.forEach(function(j,i){
       if(j && j.recalled && j.matches && j.matches.length) hits.push({item:items[i].product_name, m:j.matches[0], n:j.matches.length});
       else if(j && j.brand_matches && j.brand_matches.length) brandHits.push({item:items[i].product_name, m:j.brand_matches[0], n:j.brand_matches.length});
+      else if(j && j.type_matches && j.type_matches.length) typeHits.push({item:items[i].product_name, m:j.type_matches[0], n:j.type_matches.length});
     });
     if(hits.length){
       line('h2-msg', hits.length+' item'+(hits.length===1?' looks':'s look')+' like a possible match to an active recall. Compare the brand, lot code and dates on your package with the details below. If they match, don\'t eat it. Return it or throw it away.');
@@ -676,11 +677,23 @@ async function cmSubmit(e){
     if(!hits.length && !brandHits.length && !failed) {
       line('h2-msg','No matches. '+(items.length===1?'Your item doesn\'t':'None of your '+items.length+' items')+' match the '+(compared||'')+' FDA and USDA recalls we\'re tracking right now. Receipts use short names, so this isn\'t a guarantee. If you\'re unsure about an item, type its full name into Check a product.');
     }
+    if(typeHits.length){
+      // Same kind of food as an active recall, but nothing on the receipt line ties it to that brand.
+      var tdet=document.createElement('details'); var tsum=document.createElement('summary');
+      tsum.textContent=typeHits.length+' item'+(typeHits.length===1?' is':'s are')+' the same kind of food as an active recall, from a different brand as far as we can tell. Tap to see which, and check the brand on your package.';
+      tdet.appendChild(tsum);
+      typeHits.forEach(function(h){
+        var d=document.createElement('div'); d.className='h2-small';
+        d.textContent=h.item+'  ·  similar to: '+String(h.m.product||'').replace(/\s+/g,' ').slice(0,140)+(h.m.reason?'  ·  Reason: '+h.m.reason:'');
+        tdet.appendChild(d);
+      });
+      log.appendChild(tdet);
+    }
     if(failed){ line('h2-small', failed+' item'+(failed===1?'':'s')+' couldn\'t be checked just now, so we can\'t say anything about '+(failed===1?'it':'them')+'. Try again in a minute.'); }
     var det=document.createElement('details'); det.className='h2-small'; var sm=document.createElement('summary'); sm.textContent='See the '+items.length+' items we read'; det.appendChild(sm);
     var ul=document.createElement('ul'); items.forEach(function(n){ var li=document.createElement('li'); li.textContent=n.product_name; ul.appendChild(li); }); det.appendChild(ul); log.appendChild(det);
     keep.hidden=false;
-    try { if (window.gtag) gtag('event','receipt_scan',{items:items.length, possible_matches:hits.length, brand_hints:brandHits.length}); } catch(e){}
+    try { if (window.gtag) gtag('event','receipt_scan',{items:items.length, possible_matches:hits.length, brand_hints:brandHits.length, type_hints:typeHits.length}); } catch(e){}
   }
   // Phones sometimes reload the page while the camera app is open, losing the photo.
   // Remember that a pick was started so we can explain what happened and how to recover.
