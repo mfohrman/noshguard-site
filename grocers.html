@@ -680,6 +680,13 @@ nav {
   </div>
 </div>
 
+<!-- MANUFACTURERS -->
+<div style="text-align:center;padding:2.5rem 1rem;border-top:1px solid rgba(0,0,0,0.06);">
+  <h3 style="margin:0 0 .4rem;font-size:1.25rem;">Manufacturer or brand?</h3>
+  <p style="margin:0 0 1rem;color:#64748B;">Want to know where your products end up, or reach the shoppers who bought them when a recall hits? Let's talk.</p>
+  <a href="#" onclick="cmOpen(); var s=document.getElementById('cm_subject'); if(s&&!s.value) s.value='Manufacturer: '; return false;" class="btn-pilot">Talk to us &rarr;</a>
+</div>
+
 <!-- FOOTER -->
 <footer class="ng-footer" style="display:block;text-align:center;padding:2rem 1rem;font-size:0.8rem;line-height:2;color:#64748B;background:transparent;border-top:1px solid rgba(0,0,0,0.06);">
   &copy; 2026 NoshGuard LLC &nbsp;&middot;&nbsp;
@@ -836,7 +843,7 @@ async function cmSubmit(e){
     const r=await fetch('https://noshguard-api.onrender.com/contact',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({name:document.getElementById('cm_name').value,email:document.getElementById('cm_email').value,phone:document.getElementById('cm_phone').value||null,message:document.getElementById('cm_subject').value})});
     const d=await r.json();
-    if(d.success){document.getElementById('cmForm').style.display='none';document.getElementById('cmOk').style.display='block';}
+    if(d.success){try{if(window.ngTrackForm)ngTrackForm(document.getElementById('cm_email').value,(document.getElementById('cm_subject').value||'').toLowerCase().indexOf('manufacturer')===0?'manufacturer':'contact');}catch(_){}document.getElementById('cmForm').style.display='none';document.getElementById('cmOk').style.display='block';}
     else throw new Error();
   }catch(x){err.textContent='Something went wrong. Email mitch@noshguard.com directly.';err.style.display='block';btn.disabled=false;btn.textContent='Send Message';}
 }
