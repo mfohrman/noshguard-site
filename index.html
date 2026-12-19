@@ -589,6 +589,7 @@ async function cmSubmit(e){
   var log = document.getElementById('h2ScanLog'), keep = document.getElementById('h2Keep');
   var btn = document.getElementById('h2ScanBtn');
   var items = [];
+  var scanDate = '';  // purchase date printed on the receipt, if the reader found one
   function line(cls, text){ var d=document.createElement('div'); d.className=cls; d.textContent=text; log.appendChild(d); return d; }
   function toB64(f){ return new Promise(function(res,rej){ var r=new FileReader(); r.onload=function(){ res(String(r.result).split(',')[1]); }; r.onerror=rej; r.readAsDataURL(f); }); }
   function shrink(f){
@@ -623,7 +624,7 @@ async function cmSubmit(e){
     try { await runScan(f); } finally { setBusy(false); }
   }
   async function runScan(f){
-    log.innerHTML=''; keep.hidden=true; items=[];
+    log.innerHTML=''; keep.hidden=true; items=[]; scanDate='';
     var wait=line('h2-msg wait','Reading your receipt… this can take up to 30 seconds.');
     try { log.scrollIntoView({behavior:'smooth', block:'center'}); } catch(e){}
     var data;
@@ -635,7 +636,8 @@ async function cmSubmit(e){
       if(!r.ok) throw new Error((data && data.detail) || 'read failed');
     } catch(e){ wait.remove(); line('h2-msg',"We couldn't read that receipt. Try a clearer, flatter photo, or type a product into the Check a product tab."); return; }
     // Keep the brand and printed code the reader found; they make matching exact where the store prints a UPC.
-    items=(data.items||[]).filter(function(i){return i && i.product_name;}).map(function(i){return {product_name:i.product_name, brand:i.brand||'', code:i.code||''};});
+    items=(data.items||[]).filter(function(i){return i && i.product_name;}).map(function(i){return {product_name:i.product_name, brand:i.brand||'', code:i.code||'', quantity:i.quantity||1};});
+    scanDate=(data && data.receipt_date) || '';
     if(!items.length){ wait.remove(); line('h2-msg',"We couldn't find any grocery items on that photo. Try a clearer photo of the whole receipt."); return; }
     // Say "items on your receipt", not just a number: "Found 17" read like 17 recalls.
     var total=items.length, done=0, warming=0;
@@ -717,6 +719,7 @@ async function cmSubmit(e){
     e.preventDefault();
     try {
       sessionStorage.setItem('ng_scan_items', JSON.stringify(items.slice(0,60)));
+      sessionStorage.setItem('ng_scan_date', scanDate);
       sessionStorage.setItem('ng_prefill', JSON.stringify({email:document.getElementById('h2KeepEmail').value.trim(), phone:document.getElementById('h2KeepPhone').value.trim()}));
     } catch(err){}
     try { if (window.gtag) gtag('event','keep_watching_click',{items:items.length}); } catch(e2){}

@@ -1181,6 +1181,10 @@ form.addEventListener('submit', async function(e) {
   // Items already read on the homepage (receipt-first flow) come over in
   // sessionStorage, so the shopper doesn't upload the same receipt twice.
   let scannedItems = [];
+  // Purchase date printed on the receipt; today only when the receipt showed none.
+  const today = new Date().toISOString().split('T')[0];
+  let scanDate = '';
+  try { scanDate = sessionStorage.getItem('ng_scan_date') || ''; } catch (e) {}
   try { scannedItems = JSON.parse(sessionStorage.getItem('ng_scan_items') || '[]'); } catch (e) {}
   if (Array.isArray(scannedItems) && scannedItems.length) {
     payload.purchases = scannedItems.slice(0, 60).map(n => {
@@ -1191,7 +1195,8 @@ form.addEventListener('submit', async function(e) {
         brand:         o.brand ? String(o.brand).slice(0, 80) : '',
         upc:           o.code ? String(o.code).slice(0, 14) : '',
         category:      'general',
-        purchase_date: new Date().toISOString().split('T')[0],
+        purchase_date: scanDate || today,
+        quantity:      Math.max(1, parseInt(o.quantity, 10) || 1),
       };
     }).filter(p => p.product_name);
   }
@@ -1211,8 +1216,11 @@ form.addEventListener('submit', async function(e) {
       if (extracted && extracted.length > 0) {
         payload.purchases = payload.purchases.concat(extracted.map(item => ({
           product_name:  item.product_name,
+          brand:         item.brand || '',
+          upc:           item.code || '',
           category:      item.category || 'general',
-          purchase_date: new Date().toISOString().split('T')[0],
+          purchase_date: extracted.receiptDate || today,
+          quantity:      Math.max(1, parseInt(item.quantity, 10) || 1),
         })));
       } else {
         receiptWarning = 'We couldn’t find any grocery items on that photo. ' +
@@ -1242,7 +1250,7 @@ form.addEventListener('submit', async function(e) {
 
     formState.style.display = 'none';
     successState.style.display = 'block';
-    try { sessionStorage.removeItem('ng_scan_items'); sessionStorage.removeItem('ng_prefill'); } catch (e) {}
+    try { sessionStorage.removeItem('ng_scan_items'); sessionStorage.removeItem('ng_scan_date'); sessionStorage.removeItem('ng_prefill'); } catch (e) {}
 
     if (data.immediate_matches && data.immediate_matches > 0) {
       document.getElementById('match-count').textContent = data.immediate_matches;
@@ -1336,7 +1344,9 @@ async function extractFromReceipt(base64, mediaType) {
     throw new Error(detail);
   }
   const data = await res.json();
-  return Array.isArray(data.items) ? data.items : [];
+  const items = Array.isArray(data.items) ? data.items : [];
+  items.receiptDate = data.receipt_date || '';  // '' when no date was printed
+  return items;
 }
 
 // ── ZIP INPUT — numbers only ──
