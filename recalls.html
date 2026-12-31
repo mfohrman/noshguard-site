@@ -1647,13 +1647,30 @@ nav {
     return '#6B6560';
   }
 
+  // Show the product name the notice quotes (e.g. FSIS: containing "BRAND PRODUCT")
+  // instead of "• 31-oz. cardboard box packages containing ...". All-caps labels
+  // are title-cased; number-only quotes (UPCs, lot codes, dates) are skipped.
+  function labelName(t) {
+    var re = /["\u201c]([^"\u201c\u201d]{8,120})["\u201d]/g, m;
+    while ((m = re.exec(String(t || '')))) {
+      var c = m[1].replace(/^[\s,.;:]+|[\s,.;:]+$/g, '');
+      var letters = c.replace(/[^A-Za-z]/g, '');
+      if (letters.length < 6 || /^(best|use|sell|freeze)\b/i.test(c)) continue;
+      if (letters.replace(/[^A-Z]/g, '').length / letters.length > 0.6) {
+        c = c.split(/\s+/).map(function (w) { return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase(); }).join(' ');
+      }
+      return c;
+    }
+    return '';
+  }
+
   function card(r) {
     var when   = pretty(r.date);
     var color  = classColor(r.cls || '');
     var srcUrl = r.url || (r.source === 'USDA'
       ? 'https://www.fsis.usda.gov/recalls-alerts'
       : 'https://www.fda.gov/safety/recalls-market-withdrawals-safety-alerts');
-    var prod = String(r.product || '');
+    var prod = labelName(r.product) || String(r.product || '');
     if (prod.length > 160) prod = prod.slice(0, 157) + '...';
     return '<div style="background:white;border-radius:12px;padding:1.1rem 1.25rem;margin-bottom:0.75rem;border:1px solid rgba(0,0,0,0.07);">' +
       '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:0.75rem;margin-bottom:0.4rem;">' +
